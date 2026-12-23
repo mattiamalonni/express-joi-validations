@@ -105,7 +105,7 @@ The same argument accepts the options of Joi. It can be a function, for example 
 validateBody(body, (request) => ({ context: { user: request.user }, abortEarly: false }));
 ```
 
-By default, unknown keys are accepted in the headers and in the cookies, removed from the body and refused in the parameters and in the query string. The options of Joi, such as `allowUnknown` and `stripUnknown`, change it.
+By default, unknown keys are accepted in the headers and in the cookies, removed from the body and refused in the parameters and in the query string. The options of Joi change it: `{ stripUnknown: false }` refuses them in the body too, and `{ allowUnknown: true, stripUnknown: false }` keeps them.
 
 Joi considers a missing value valid. Here a missing body is not, unless its schema is `optional()`: an object is validated as an empty one, and anything else is required.
 
