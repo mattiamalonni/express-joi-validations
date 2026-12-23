@@ -1,71 +1,25 @@
-import { Request, Response, NextFunction } from 'express';
-import { AnySchema, ValidationOptions, ValidationError } from 'joi';
-import type { Entries } from 'type-fest';
-import Config from './config';
+import Joi, { type ValidationError as JoiValidationError } from 'joi';
 
-export interface ValidationConfigs {
-  throwErrors?: boolean;
-  overwriteRequest?: boolean;
-}
+export {
+  ResponseValidationError,
+  RequestValidationError,
+  toProblemDetails,
+  validationErrorHandler,
+  type ProblemDetails,
+  type ProblemDetailsError,
+} from './errors.ts';
+export * from './helpers.ts';
+export {
+  expressJoiValidations,
+  validate,
+  validate as default,
+  validateAsync,
+  validated,
+  validateResponse,
+} from './middleware.ts';
+export type * from './types.ts';
 
-export interface ValidationErrors {
-  headers?: ValidationError;
-  params?: ValidationError;
-  query?: ValidationError;
-  body?: ValidationError;
-}
-
-export interface ValidationValues {
-  headers?: any;
-  params?: any;
-  query?: any;
-  body?: any;
-}
-export interface ValidationRequest extends Request {
-  validationConfigs?: ValidationConfigs;
-  validationErrors?: ValidationErrors;
-  validationValues?: ValidationValues;
-}
-export interface ValidationProps {
-  headers?: AnySchema;
-  params?: AnySchema;
-  query?: AnySchema;
-  body?: AnySchema;
-}
-
-export const expressJoiValidations = (configs: ValidationConfigs) => (req: ValidationRequest, _: Response, next: NextFunction) => {
-  req.validationConfigs = configs;
-  next();
-};
-
-export const validate = (props: ValidationProps, options?: ValidationOptions) => (req: ValidationRequest, _: Response, next: NextFunction) => {
-  req.validationConfigs ||= {};
-  req.validationErrors ||= {};
-  req.validationValues ||= {};
-
-  const { throwErrors = false, overwriteRequest = false } = req.validationConfigs;
-
-  for (const [key, schema] of Object.entries(props) as Entries<typeof props>) {
-    if (schema) {
-      const configs = { ...Config[key], ...options };
-      const { error, value } = schema.validate(req[key as keyof Request], configs);
-
-      req.validationErrors[key as keyof ValidationErrors] = error;
-      req.validationValues[key as keyof ValidationValues] = value;
-
-      if (error && throwErrors) throw error;
-      if (overwriteRequest) Object.assign(req[key as keyof Request], value);
-    }
-  }
-
-  next();
-};
-
-export const validateHeaders = (headers: AnySchema, options?: ValidationOptions) => validate({ headers }, options);
-export const validateParams = (params: AnySchema, options?: ValidationOptions) => validate({ params }, options);
-export const validateQuery = (query: AnySchema, options?: ValidationOptions) => validate({ query }, options);
-export const validateBody = (body: AnySchema, options?: ValidationOptions) => validate({ body }, options);
-
-export { default as Joi, ValidationError } from 'joi';
-
-export default validate;
+export { Joi };
+/** The error of Joi, which is the class of all the errors of the requests. */
+export type ValidationError = JoiValidationError;
+export const ValidationError: typeof Joi.ValidationError = Joi.ValidationError;

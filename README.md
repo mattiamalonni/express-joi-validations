@@ -1,118 +1,203 @@
 # express-joi-validations
 
-Express middleware to validate request (headers, params, query, body) using Joi
+[![npm](https://img.shields.io/npm/v/express-joi-validations)](https://www.npmjs.com/package/express-joi-validations)
+[![CI](https://github.com/mattiamalonni/express-joi-validations/actions/workflows/ci.yml/badge.svg)](https://github.com/mattiamalonni/express-joi-validations/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/npm/l/express-joi-validations)](LICENSE)
+
+Validates the requests and the responses of [Express](https://expressjs.com) with [Joi](https://joi.dev), and gives their types to your handlers.
+
+```ts
+import express from 'express';
+import { Joi, validated, validationErrorHandler } from 'express-joi-validations';
+
+const app = express();
+app.use(express.json());
+
+const params = Joi.object<{ id: number }>({ id: Joi.number() });
+const body = Joi.object<{ title: string }>({ title: Joi.string().min(2).required() });
+
+app.put(
+  '/posts/:id',
+  validated({ params, body }, async (request, response) => {
+    request.params.id; // number
+    request.body.title; // string
+    response.json(await updatePost(request.params.id, request.body));
+  }),
+);
+
+app.use(validationErrorHandler());
+```
+
+The handler runs only if the request is valid. Otherwise the client receives a 400, in the [standard format](https://www.rfc-editor.org/rfc/rfc9457) of the errors of an API:
+
+```json
+{
+  "type": "about:blank",
+  "title": "The request is not valid",
+  "status": 400,
+  "errors": [
+    {
+      "in": "body",
+      "pointer": "#/title",
+      "detail": ""title" length must be at least 2 characters long",
+      "code": "string.min"
+    }
+  ]
+}
+```
 
 ## Installation
 
-```bash
-npm i express-joi-validations
+```sh
+npm install express-joi-validations express joi
 ```
 
-## Usage
+It needs Express 4.17 or 5, Joi 17.3 or 18 and Node.js 18 or later. It works with both `import` and `require`.
 
-### Out of the box
+## `validated`
 
-```typescript
-import validate from 'express-joi-validations';
-
-// PUT /posts/507f1f77bcf86cd799439011
-// HEADERS: { Authorization: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c" }
-// BODY: { title: "Lorem ipsum", content: "Lorem ipsum dolor sit amet" }
-
-router.put('/posts/:id', validate({ headers: userToken, params: postId, body: postBody }), (request, response) => {
-  // Validation errors will be in request.validationErrors
-  // Validation values will be in request.validationValues
-});
+```ts
+validated(schemas, handler, options?)
 ```
 
-### With custom settings
+`schemas` can have `params`, `query`, `body`, `headers`, `cookies` and `signedCookies`, which need [cookie-parser](https://github.com/expressjs/cookie-parser), and [`response`](#responses).
 
-```javascript
-import express from 'express';
+- `request` has the values returned by the schemas, with their types. They are also in `request.validationValues`.
+- The schemas can be asynchronous.
+- The errors of the handler go to the error handler of Express, also in Express 4 and if it is asynchronous.
+- `options` are the ones of Joi, such as `abortEarly`, or a function that returns them from the request.
+
+## Middleware
+
+Use `validate` when you cannot wrap the handler, for example to protect a whole router:
+
+```ts
+import { validate, validateHeaders, validateQuery } from 'express-joi-validations';
+
+router.use(validateHeaders(headers, { throwErrors: true }));
+router.get('/posts', validateQuery(query, { throwErrors: true }), listPosts);
+router.put('/posts/:id', validate({ params, body }, { throwErrors: true }), updatePost);
+```
+
+There are `validateHeaders`, `validateParams`, `validateQuery`, `validateBody` and `validateCookies`. If a schema is asynchronous, which means that it uses `external`, add `Async` to the name, such as `validateAsync` and `validateBodyAsync`.
+
+### Options
+
+| Option             | Default | Description                                                                                      |
+| ------------------ | ------- | ------------------------------------------------------------------------------------------------ |
+| `throwErrors`      | `false` | Sends an error to the error handler of Express, and does not run the next handlers.              |
+| `overwriteRequest` | `false` | Replaces the values of the request with the validated ones. The headers are added to the others. |
+
+> [!IMPORTANT]
+> Without `throwErrors`, the next handler runs **also if the request is not valid**, and it must check `request.validationErrors`.
+
+Set them once for all the middleware that comes later:
+
+```ts
 import { expressJoiValidations } from 'express-joi-validations';
 
-const app = express();
-app.use(expressJoiValidations({ validationConfigs }));
+app.use(expressJoiValidations({ throwErrors: true, overwriteRequest: true }));
 ```
 
-#### Configuration
+The same argument accepts the options of Joi. It can be a function, for example to use the request in a schema with `Joi.ref('$user')`:
 
-- **throwErrors** (default: false): Define if errors should be thrown (suggested usage with [express-async-errors](https://github.com/davidbanham/express-async-errors))
+```ts
+validateBody(body, (request) => ({ context: { user: request.user }, abortEarly: false }));
+```
 
-- **overwriteRequest** (default: false): Define if original request should be overwritten with validated data.
+By default, unknown keys are accepted in the headers and in the cookies, removed from the body and refused in the parameters and in the query string. The options of Joi, such as `allowUnknown` and `stripUnknown`, change it.
 
-### Helper methods
+Joi considers a missing value valid. Here a missing body is not, unless its schema is `optional()`: an object is validated as an empty one, and anything else is required.
 
-#### validateBody
+### Without `throwErrors`
 
-```javascript
-import { Joi, validateBody } from 'express-joi-validations';
+```ts
+import { validateBody, type ValidationRequest } from 'express-joi-validations';
 
-// POST /posts
-// body: { title: "Lorem ipsum", content: "Lorem ipsum dolor sit amet" }
+app.post(
+  '/posts',
+  validateBody(body),
+  (request: ValidationRequest<{ body: typeof body }>, response) => {
+    if (request.validationErrors?.body) {
+      response.status(400).render('form', { error: request.validationErrors.body });
+      return;
+    }
+    const post = request.validationValues?.body; // { title: string } | undefined
+  },
+);
+```
 
-const postBody = Joi.object({
-  title: Joi.string().required().trim(),
-  content: Joi.string().required().trim().min(10),
+`validationErrors` has the errors of Joi, and `validationValues` has only the values that are valid.
+
+## Responses
+
+A `response` schema makes sure that you never send something that you did not mean to, such as a password. It removes the properties that it does not have, and gives its type to `response.json`:
+
+```ts
+const user = Joi.object<{ id: number; name: string }>({
+  id: Joi.number().required(),
+  name: Joi.string().required(),
 });
 
-router.post('/posts', validateBody(postBody), postsController.create);
+app.get(
+  '/users/:id',
+  validated({ params, response: user }, async (request, response) => {
+    response.json(await findUser(request.params.id)); // sends only id and name
+  }),
+);
 ```
 
-#### validateParams
+It is about the responses with a 2xx status, sent with `response.json` or `response.send` and an object. If one is not valid, Express receives a `ResponseValidationError` with the status 500, because the bug is in the server. `validateResponse(schema)` does the same as a middleware. The schema cannot be asynchronous.
 
-```javascript
-import { Joi, validateParams } from 'express-joi-validations';
+## Errors
 
-// GET /posts/507f1f77bcf86cd799439011
+`validationErrorHandler()` answers to the requests that are not valid, and leaves every other error to the next error handler. You can choose another status or title:
 
-const postId = Joi.object({
-  id: Joi.string().hex().length(24),
+```ts
+app.use(validationErrorHandler({ status: 422, title: 'Check your data' }));
+```
+
+For another format, write your own error handler:
+
+```ts
+import { RequestValidationError } from 'express-joi-validations';
+
+app.use((error, request, response, next) => {
+  if (!(error instanceof RequestValidationError)) return next(error);
+  response.status(error.status).json({ message: 'Check your data', errors: error.errors });
 });
-
-router.get('/posts/:id', validateParams(postId), postsController.detail);
 ```
 
-#### validateQuery
+| Property | Description                                                           |
+| -------- | --------------------------------------------------------------------- |
+| `errors` | The errors of Joi for each part of the request that is not valid.     |
+| `key`    | The first of those parts. `message` and `details` are about this one. |
+| `status` | `400`, which Express uses without an error handler.                   |
 
-```javascript
-import { Joi, validateQuery } from 'express-joi-validations';
+It is also a `ValidationError` of Joi. `toProblemDetails(error)`, or `toProblemDetails(request.validationErrors)`, returns the standard format without sending it.
 
-// GET /posts?page=2
+The errors that you choose with the [`error`](https://joi.dev/api/#anyerrorerr) method of a schema reach the error handler as they are.
 
-const postQuery = Joi.object({
-  page: Joi.optional().number().integer().min(1).default(1),
-});
+## Types
 
-router.get('/posts', validateQuery(postQuery), postsController.list);
+Joi does not infer the type of a schema, so write it in `Joi.object<Type>()`. Without it, the values are `any`.
+
+`Joi` is also exported from this package, and it is the one that you installed.
+
+## Upgrading from 0.1
+
+See the [changelog](CHANGELOG.md#100).
+
+## Development
+
+```sh
+npm install
+npm run check # formatting, lint, types and tests
+npm run build
 ```
 
-#### validateHeaders
+Publishing a GitHub release whose tag is the version in `package.json` publishes the package to npm.
 
-```javascript
-import { Joi, validateHeaders } from 'express-joi-validations';
-// DELETE /posts/507f1f77bcf86cd799439011
-// headers: { Authorization: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c" }
+## License
 
-const userToken = Joi.object({
-  authorization: Joi.string().regex(/^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_.+/=]*$/),
-});
-
-router.delete('/posts/:id', validateHeaders(userToken), postsController.remove);
-```
-
-##### Chain
-
-```javascript
-import { validateHeaders, validateParams, validateBody } from 'express-joi-validations';
-
-router.put('/posts/:id', validateHeaders(userToken), validateParams(postId), validateBody(postBody), postsController.update);
-```
-
-##### Joi options
-
-To every function, is possible to add a second parameter to specify custom [Joi Options](https://github.com/hapijs/joi/blob/master/lib/index.d.ts#L95):
-
-```javascript
-router.post('/posts', validateBody(postBody, { allowUnknown: true }), postsController.create);
-```
+[MIT](LICENSE)
