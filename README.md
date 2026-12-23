@@ -176,7 +176,7 @@ app.use((error, request, response, next) => {
 
 It is also a `ValidationError` of Joi. `toProblemDetails(error)`, or `toProblemDetails(request.validationErrors)`, returns the standard format without sending it.
 
-The errors that you choose with the [`error`](https://joi.dev/api/#anyerrorerr) method of a schema reach the error handler as they are.
+The errors that you choose with the [`error`](https://github.com/hapijs/joi/blob/master/API.md#anyerrorerr) method of a schema reach the error handler as they are.
 
 ## Types
 
